@@ -1,0 +1,5 @@
+name: automatch_api
+publish_to: none
+resolution: workspace
+environment:
+  sdk: '>=3.12.0 <4.0.0'

@@ -5,6 +5,7 @@ environment:
 workspace:
   - packages/domain
   - packages/blocs
+  - packages/api
   - apps/mobile
   - apps/backoffice
 dev_dependencies:
