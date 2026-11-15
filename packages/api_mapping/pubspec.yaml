@@ -1,0 +1,8 @@
+name: automatch_api_mapping
+publish_to: none
+resolution: workspace
+environment:
+  sdk: '>=3.12.0 <4.0.0'
+dependencies:
+  automatch_api: any
+  domain: any
