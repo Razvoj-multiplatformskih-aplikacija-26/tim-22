@@ -1,0 +1,33 @@
+name: automatch-kt2
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: automatch
+      POSTGRES_USER: automatch
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Copy .env.example to .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./apps/server/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U automatch -d automatch"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  server:
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+    environment:
+      DB_PASSWORD: ${DB_PASSWORD:?Copy .env.example to .env}
+      SESSION_SECONDS: ${SESSION_SECONDS:-28800}
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:8081}
+      SECURE_COOKIE: ${SECURE_COOKIE:-false}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:?Copy .env.example to .env}
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  db-data:

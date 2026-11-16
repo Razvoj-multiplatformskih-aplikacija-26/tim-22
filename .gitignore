@@ -11,3 +11,6 @@ build/
 .idea/
 *.jks
 key.properties
+.env
+.env.*
+!.env.example
