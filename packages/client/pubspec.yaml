@@ -1,0 +1,14 @@
+name: automatch_client
+publish_to: none
+resolution: workspace
+environment:
+  sdk: '>=3.12.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_secure_storage: ^11.2.0
+  http: ^1.6.0
+  automatch_api: any
+  automatch_api_mapping: any
+  domain: any
+  blocs: any

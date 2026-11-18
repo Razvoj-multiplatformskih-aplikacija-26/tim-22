@@ -7,6 +7,7 @@ workspace:
   - packages/blocs
   - packages/api
   - packages/api_mapping
+  - packages/client
   - apps/mobile
   - apps/backoffice
   - apps/server
