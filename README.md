@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/automatch-hero.svg" alt="AutoMatch — Tinder swipe za kola. Sledeći auto? Samo swipe. Koncept mobilnog ekrana sa karticom automobila, filterima i čuvanjem favorita." width="100%">
+  <img src="docs/assets/automatch-hero.svg" alt="AutoMatch. Koncept mobilnog ekrana sa karticom automobila, filterima i čuvanjem favorita." width="100%">
 </p>
 
 <h1 align="center">AutoMatch · Tinder swipe za kola</h1>
@@ -13,10 +13,66 @@
   <img src="https://img.shields.io/badge/Flutter-mobilna_aplikacija-02569B?style=flat-square&amp;logo=flutter&amp;logoColor=white" alt="Planirano: mobilna aplikacija u Flutteru">
   <img src="https://img.shields.io/badge/Dart-zajedni%C4%8Dki_domen-0175C2?style=flat-square&amp;logo=dart&amp;logoColor=white" alt="Planirano: zajednički domenski kod u Dartu">
   <img src="https://img.shields.io/badge/status-koncept_i_plan-FF695C?style=flat-square" alt="Status: koncept i plan">
-  <img src="https://img.shields.io/badge/RMA-tim_22-182433?style=flat-square" alt="Razvoj multiplatformskih aplikacija — tim 22">
+  <img src="https://img.shields.io/badge/RMA-tim_22-182433?style=flat-square" alt="Razvoj multiplatformskih aplikacija, tim 22">
 </p>
 
-> **Faza projekta:** prijava teme i planiranje. Ovaj README opisuje predloženo rešenje; funkcionalnosti i ekrani predstavljaju plan, a ne već implementiranu aplikaciju. Referenca je [projektni zadatak](Projektni%20zadatak%20-%20Razvoj%20multiplatformskih%20aplikacija.docx), objava od 1. 10. 2026.
+> **Faza projekta:** KT2. Mobilna aplikacija i backoffice koriste zajednički Dart domen i čitaju i menjaju oglase preko Relic servera i PostgreSQL baze. [Projektni zadatak](Projektni%20zadatak%20-%20Razvoj%20multiplatformskih%20aplikacija.docx)
+
+## Pokretanje KT2
+
+Potrebni su Docker Compose, Flutter sa Dart 3.12 i Android emulator.
+Za Windows aplikaciju koristiti Visual Studio sa paketom Desktop development
+with C++ i komponentom C++ ATL, koju koristi paket za bezbedno skladište.
+Koristiti Flutter 3.44.x, na primer 3.44.9. Workspace dozvoljava kompatibilnu
+verziju paketa `test 1.31.x` prema verziji iz Flutter SDK-a.
+
+Iz korena repozitorijuma u PowerShell-u:
+
+```powershell
+Copy-Item .env.example .env
+docker compose up --build -d
+flutter pub get
+```
+
+Iz `apps/mobile` pokrenuti `flutter run` sa Android emulatorom izabranim kao
+uređaj. Iz `apps/backoffice` pokrenuti jednu od ove dve komande:
+
+```powershell
+flutter run -d windows
+flutter run -d chrome --web-hostname localhost --web-port 8081
+```
+
+Android emulator koristi `http://10.0.2.2:8080`, a Windows i veb
+`http://localhost:8080`. Za drugačiju adresu postoji `--dart-define=API_URL=...`.
+Dozvoljena adresa veb klijenta podešava se preko `WEB_ORIGIN` u `.env`.
+Podrazumevani HTTP pristup služi za lokalni demo. Za HTTPS okruženje
+postaviti `SECURE_COOKIE=true` i koristiti HTTPS adresu.
+
+| Uloga | Email | Demo lozinka |
+| --- | --- | --- |
+| Kupac 1 | `kupac1@automatch.test` | `AutoMatchDemo24!` |
+| Kupac 2 | `kupac2@automatch.test` | `AutoMatchDemo24!` |
+| Osoblje | `osoblje@automatch.test` | `AutoMatchDemo24!` |
+
+Baza dobija šemu i početne podatke pri prvom podizanju. Podaci ostaju u
+Docker volumenu posle `docker compose down`. `.env` je lokalni fajl i ne
+ulazi u Git. Trajanje prijave postavlja `SESSION_SECONDS`. Android i Windows
+čuvaju samo token u bezbednom skladištu platforme, dok pregledač koristi
+`HttpOnly` kolačić. Lozinke u bazi čuvaju se kao PBKDF2 heševi sa solju.
+
+Za demo konkurentne rezervacije prijaviti dva kupca i otvoriti isti aktivan
+oglas. Samo prvi upis uspeva. Drugi klijent prikazuje razlog i učitava
+aktuelno stanje. PostgreSQL zaključava red oglasa tokom transakcije,
+pa server proverava pravilo nad poslednjim stanjem. U backoffice-u
+`Osveži` učitava novu rezervaciju. Gašenje servera se može pokazati
+komandom `docker compose stop server`, pa osvežavanjem kataloga.
+
+Mobilni klijent vidi javne oglase i identitet vlasnika samo za svoje
+rezervacije. Osoblje vidi sve oglase i vlasnike rezervacija. API koristi
+cele evre, tekstualne statuse i UTC vreme isteka prijave. Katalog se
+učitava u stranicama od 50 zapisa. Fotografije su lokalni resursi, a
+server čuva njihove putanje. Demo kontakt prolazi kroz serverski port
+sa lažnom isporukom, što je označeno i u razgovoru.
 
 <a id="ideja"></a>
 ## Tvoj sledeći auto, jedan swipe bliže
@@ -68,10 +124,10 @@ Tema se oslanja na **oglas automobila** kao glavni domenski pojam. Rezervacija p
 | Radnja | Posetilac bez prijave | Korisnik | Osoblje |
 | :--- | :---: | :---: | :---: |
 | Pregled javnog kataloga i detalja vozila | ✓ | ✓ | ✓ |
-| Upravljanje sopstvenim favoritima | — | ✓ | — |
-| Slanje i otkazivanje sopstvene aktivne rezervacije | — | ✓ | — |
-| Kreiranje, uređivanje i objavljivanje oglasa | — | — | ✓ |
-| Pregled svih rezervacija i upravljanje statusima | — | — | ✓ |
+| Upravljanje sopstvenim favoritima | Ne | ✓ | Ne |
+| Slanje i otkazivanje sopstvene aktivne rezervacije | Ne | ✓ | Ne |
+| Kreiranje, uređivanje i objavljivanje oglasa | Ne | Ne | ✓ |
+| Pregled svih rezervacija i upravljanje statusima | Ne | Ne | ✓ |
 
 Posetilac predstavlja javni pristup bez naloga; dve aplikativne uloge su korisnik i osoblje. Server proverava ovlašćenja i vlasništvo nad privatnim podacima pri svakoj zaštićenoj operaciji.
 
