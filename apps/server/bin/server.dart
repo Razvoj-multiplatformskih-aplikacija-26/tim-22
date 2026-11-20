@@ -61,6 +61,18 @@ class ApiServer {
       ..get(Routes.favorites, _favorites)
       ..put('${Routes.favorites}/:id', _setFavorite)
       ..fallback = respondWith((_) => _problem(const ApiProblem('not_found')));
+    for (final path in [
+      Routes.login,
+      Routes.session,
+      Routes.listings,
+      '${Routes.listings}/:id',
+      '${Routes.listings}/:id/action',
+      '${Routes.listings}/:id/contact',
+      Routes.favorites,
+      '${Routes.favorites}/:id',
+    ]) {
+      app.options(path, (_) => Response(204));
+    }
   }
 
   final app = RelicApp();
