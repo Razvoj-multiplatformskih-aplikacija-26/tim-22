@@ -25,7 +25,7 @@ services:
       SECURE_COOKIE: ${SECURE_COOKIE:-false}
       DEMO_PASSWORD: ${DEMO_PASSWORD:?Copy .env.example to .env}
     ports:
-      - "127.0.0.1:8080:8080"
+      - "8080:8080"
     depends_on:
       db:
         condition: service_healthy
