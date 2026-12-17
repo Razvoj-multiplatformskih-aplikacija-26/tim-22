@@ -1,0 +1,22 @@
+name: viewing_calendar
+description: Dodaje razgledanje vozila u kalendar uređaja (Android, Kotlin).
+publish_to: none
+version: 0.1.0
+resolution: workspace
+environment:
+  sdk: '>=3.12.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  blocs: any
+  domain: any
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: rs.automatch.viewing_calendar
+        pluginClass: ViewingCalendarPlugin
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  pigeon: ^31.1.0
