@@ -29,5 +29,35 @@ services:
     depends_on:
       db:
         condition: service_healthy
+  # Serverski test nad praznom bazom: docker compose --profile test run --rm server-test
+  test-db:
+    profiles: [test]
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: automatch
+      POSTGRES_USER: automatch
+      POSTGRES_PASSWORD: test
+    tmpfs: [/var/lib/postgresql/data]
+    volumes:
+      - ./apps/server/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U automatch -d automatch"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  server-test:
+    profiles: [test]
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+      target: build
+    working_dir: /src/apps/server
+    command: dart test
+    environment:
+      DB_HOST: test-db
+      DB_PASSWORD: test
+    depends_on:
+      test-db:
+        condition: service_healthy
 volumes:
   db-data:

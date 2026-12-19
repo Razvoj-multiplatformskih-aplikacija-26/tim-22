@@ -6,3 +6,5 @@ environment:
 dependencies:
   automatch_api: any
   domain: any
+dev_dependencies:
+  test: '>=1.31.0 <1.32.0'

@@ -5,6 +5,7 @@ import 'package:automatch_api/api.dart';
 import 'package:automatch_api_mapping/api_mapping.dart';
 import 'package:automatch_server/contact.dart';
 import 'package:automatch_server/database.dart';
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:postgres/postgres.dart';
 import 'package:relic/relic.dart';
 
@@ -29,6 +30,7 @@ Future<void> main() async {
     throw ArgumentError('SESSION_SECONDS must be positive');
   }
   final database = Database(pool, Duration(seconds: sessionSeconds));
+  await database.migrate();
   await database.seed(env['DEMO_PASSWORD']!);
   final server = ApiServer(
     database,
@@ -56,10 +58,10 @@ class ApiServer {
       ..get(Routes.listings, _listings)
       ..post(Routes.listings, _save)
       ..put('${Routes.listings}/:id', _save)
-      ..post('${Routes.listings}/:id/action', _act)
+      ..post('${Routes.listings}/:id/action', _once(_act))
       ..post('${Routes.listings}/:id/contact', _contact)
       ..get(Routes.favorites, _favorites)
-      ..put('${Routes.favorites}/:id', _setFavorite)
+      ..put('${Routes.favorites}/:id', _once(_setFavorite))
       ..fallback = respondWith((_) => _problem(const ApiProblem('not_found')));
     for (final path in [
       Routes.login,
@@ -112,7 +114,7 @@ class ApiServer {
           'GET, POST, PUT, DELETE, OPTIONS',
         ];
         headers['access-control-allow-headers'] = [
-          'Content-Type, Authorization, X-AutoMatch',
+          'Content-Type, Authorization, X-AutoMatch, Idempotency-Key',
         ];
         headers['vary'] = ['Origin'];
       }),
@@ -145,6 +147,48 @@ class ApiServer {
       jsonDecode(await request.readAsString(maxLength: 16 * 1024)) as Json;
 
   String _id(Request request) => request.pathParameters.raw[#id]!;
+
+  Future<Response> Function(Request) _once(
+    Future<Response> Function(Request) handler,
+  ) => (request) async {
+    final key = request.headers[idempotencyHeader]?.firstOrNull;
+    if (key == null) return handler(request);
+    if (key.isEmpty || key.length > 255) throw const ApiProblem('bad_request');
+    final account = await database.account(_token(request));
+    final body = await request.readAsString(maxLength: 16 * 1024);
+    final fingerprint = crypto.sha256
+        .convert(utf8.encode('${request.method.name} ${request.url.path}\n$body'))
+        .toString();
+    final saved = await database.claimKey(account.id, key, fingerprint);
+    if (saved != null) {
+      if (saved.fingerprint != fingerprint) {
+        throw const ApiProblem('idempotency_key_reused');
+      }
+      final (:status, body: savedBody, fingerprint: _) = saved;
+      if (status == null || savedBody == null) {
+        throw const ApiProblem('idempotency_key_in_use');
+      }
+      return _raw(status, savedBody);
+    }
+    Response response;
+    try {
+      response = await handler(
+        request.copyWith(body: Body.fromString(body, mimeType: MimeType.json)),
+      );
+    } on ApiProblem catch (problem) {
+      response = _problem(problem);
+    } catch (_) {
+      await database.forgetKey(account.id, key);
+      rethrow;
+    }
+    final text = await response.readAsString();
+    if (response.statusCode >= 500) {
+      await database.forgetKey(account.id, key);
+    } else {
+      await database.saveKey(account.id, key, response.statusCode, text);
+    }
+    return _raw(response.statusCode, text);
+  };
 
   Future<Response> _login(Request request) async {
     final login = LoginRequest.fromJson(await _body(request));
@@ -250,9 +294,12 @@ class ApiServer {
   }
 }
 
-Response _json(int status, Json json, {String? cookie}) => Response(
+Response _json(int status, Json json, {String? cookie}) =>
+    _raw(status, jsonEncode(json), cookie: cookie);
+
+Response _raw(int status, String json, {String? cookie}) => Response(
   status,
-  body: Body.fromString(jsonEncode(json), mimeType: MimeType.json),
+  body: Body.fromString(json, mimeType: MimeType.json),
   headers: Headers.fromMap({
     'cache-control': ['no-store'],
     if (cookie != null) 'set-cookie': [cookie],
@@ -263,7 +310,10 @@ Response _problem(ApiProblem problem) => _json(switch (problem.code) {
   'invalid_credentials' || 'not_signed_in' || 'session_expired' => 401,
   'wrong_role' || 'forbidden_action' => 403,
   'listing_not_found' || 'not_found' => 404,
-  'listing_unavailable' || 'invalid_transition' => 409,
+  'listing_unavailable' ||
+  'invalid_transition' ||
+  'idempotency_key_in_use' => 409,
+  'idempotency_key_reused' => 422,
   'server_unavailable' => 503,
   _ => 400,
 }, problem.toJson());

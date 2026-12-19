@@ -141,4 +141,16 @@ void main() {
     expect(car(const Active()), car(const Active()));
     expect(const Reserved(user), isNot(const Reserved(other)));
   });
+
+  test('server: repeated cancel is the same intent, cancel after sale or another reservation is rejected', () {
+    const cancel = ListingAction.cancelReservation;
+    final active = car(const Active());
+    expect((decideListingAction(active, cancel, UserRole.customer, user) as Success).value, active);
+    expect((decideListingAction(car(const Sold()), cancel, UserRole.customer, user) as Failure).error,
+      const InvalidTransition());
+    expect((decideListingAction(car(const Reserved(other)), cancel, UserRole.customer, user) as Failure).error,
+      const ForbiddenAction());
+    expect((decideListingAction(car(const Reserved(user)), cancel, UserRole.customer, user) as Success).value.status,
+      const Active());
+  });
 }

@@ -1,5 +1,7 @@
 typedef Json = Map<String, dynamic>;
 
+const idempotencyHeader = 'idempotency-key';
+
 abstract final class Routes {
   static const login = '/login';
   static const session = '/session';

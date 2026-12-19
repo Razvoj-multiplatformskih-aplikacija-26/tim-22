@@ -139,3 +139,16 @@ Result<CarListing> checkFavorite(CarListing? listing, UserRole role) {
   }
   return Success(listing);
 }
+
+Result<CarListing> decideListingAction(
+  CarListing listing,
+  ListingAction action,
+  UserRole role,
+  UserId userId,
+) => switch ((action, listing.status)) {
+  (ListingAction.cancelReservation, Active()) => Success(listing),
+  (ListingAction.cancelReservation, Reserved()) => applyListingAction(
+    [listing], listing.id, action, role, userId),
+  (ListingAction.cancelReservation, _) => const Failure(InvalidTransition()),
+  _ => applyListingAction([listing], listing.id, action, role, userId),
+};

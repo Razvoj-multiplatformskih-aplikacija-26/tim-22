@@ -51,6 +51,65 @@ class Database {
   final Pool<void> pool;
   final Duration sessionLifetime;
 
+  Future<void> migrate() => pool.execute('''
+    CREATE TABLE IF NOT EXISTS idempotency_keys (
+      user_id text NOT NULL REFERENCES accounts(id),
+      key text NOT NULL,
+      fingerprint text NOT NULL,
+      status int,
+      body text,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (user_id, key)
+    )''');
+
+  Future<({String fingerprint, int? status, String? body})?> claimKey(
+    UserId user,
+    String key,
+    String fingerprint,
+  ) async {
+    final parameters = {'user': user.value, 'key': key, 'fingerprint': fingerprint};
+    await pool.execute(
+      "DELETE FROM idempotency_keys WHERE created_at < now() - interval '7 days'",
+    );
+    final claimed = await pool.execute(
+      Sql.named(
+        'INSERT INTO idempotency_keys AS saved (user_id, key, fingerprint) '
+        'VALUES (@user, @key, @fingerprint) ON CONFLICT (user_id, key) '
+        'DO UPDATE SET created_at = now() WHERE saved.status IS NULL '
+        'AND saved.fingerprint = @fingerprint '
+        "AND saved.created_at < now() - interval '1 minute'",
+      ),
+      parameters: parameters,
+    );
+    if (claimed.affectedRows == 1) return null;
+    final row = (await pool.execute(
+      Sql.named(
+        'SELECT fingerprint, status, body FROM idempotency_keys '
+        'WHERE user_id = @user AND key = @key',
+      ),
+      parameters: {'user': user.value, 'key': key},
+    )).single;
+    return (
+      fingerprint: row[0] as String,
+      status: row[1] as int?,
+      body: row[2] as String?,
+    );
+  }
+
+  Future<void> saveKey(UserId user, String key, int status, String body) =>
+      pool.execute(
+        Sql.named(
+          'UPDATE idempotency_keys SET status = @status, body = @body '
+          'WHERE user_id = @user AND key = @key',
+        ),
+        parameters: {'user': user.value, 'key': key, 'status': status, 'body': body},
+      );
+
+  Future<void> forgetKey(UserId user, String key) => pool.execute(
+    Sql.named('DELETE FROM idempotency_keys WHERE user_id = @user AND key = @key'),
+    parameters: {'user': user.value, 'key': key},
+  );
+
   Future<void> seed(String password) async {
     await pool.runTx((tx) async {
       await tx.execute('LOCK TABLE accounts IN SHARE ROW EXCLUSIVE MODE');
@@ -258,9 +317,9 @@ class Database {
           throw problemFromError(const ListingNotFound());
         }
         final updated = requireSuccess(
-          applyListingAction([car], car.id, action, account.role, account.id),
+          decideListingAction(car, action, account.role, account.id),
         );
-        await _update(tx, updated);
+        if (updated != car) await _update(tx, updated);
         return updated;
       });
 
@@ -280,7 +339,9 @@ class Database {
     bool saved,
   ) => pool.runTx((tx) async {
     final car = await _lockedListing(tx, id);
-    requireSuccess(checkFavorite(car, account.role));
+    if (saved || account.role != UserRole.customer) {
+      requireSuccess(checkFavorite(car, account.role));
+    }
     await tx.execute(
       Sql.named(
         saved
