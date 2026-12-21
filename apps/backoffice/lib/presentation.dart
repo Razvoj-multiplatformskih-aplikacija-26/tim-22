@@ -46,7 +46,7 @@ void showOperationError(BuildContext context, ListingsState state) {
   final message = state.domainError != null
       ? errorLabel(state.domainError!)
       : state.repositoryError
-      ? 'Zahtev nije uspeo. Pokušajte ponovo.'
+      ? 'Nema veze sa serverom. Pokušajte ponovo.'
       : null;
   if (message != null && state.status != LoadStatus.failure) {
     ScaffoldMessenger.of(
@@ -75,7 +75,7 @@ class LoadView extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text('Učitavanje nije uspelo.'),
+          const Text('Učitavanje nije uspelo. Nema veze sa serverom.'),
           FilledButton(
             onPressed: () =>
                 context.read<ListingsBloc>().add(const LoadRequested()),

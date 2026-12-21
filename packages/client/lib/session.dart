@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:automatch_api/api.dart';
 import 'package:domain/domain.dart';
@@ -50,12 +51,15 @@ class SessionGate extends StatefulWidget {
     required this.theme,
     required this.builder,
     required this.store,
+    this.onSignOut,
   });
 
   final UserRole role;
   final ThemeData theme;
   final SessionStore store;
   final Widget Function(AutoMatchClient client, UserId user) builder;
+
+  final Future<String?> Function(UserId user)? onSignOut;
 
   @override
   State<SessionGate> createState() => _SessionGateState();
@@ -68,6 +72,7 @@ class _SessionGateState extends State<SessionGate> {
   SessionData? session;
   Timer? expiration;
   String? error;
+  String? notice;
   bool loading = true;
   bool submitting = false;
   bool loggingOut = false;
@@ -93,8 +98,18 @@ class _SessionGateState extends State<SessionGate> {
       error = null;
     });
     try {
-      client.token = await widget.store.read();
-      if (client.token != null || kIsWeb) {
+      final saved = await widget.store.read();
+      if (saved != null) {
+        final stored = SessionData.fromJson(jsonDecode(saved) as Json);
+        client.token = stored.token;
+        if (stored.role != widget.role.name ||
+            !stored.expiresAt.isAfter(DateTime.now())) {
+          await clearSession(expired: true, userId: stored.userId);
+          return;
+        }
+        startSession(stored);
+        unawaited(client.restore().then((_) {}, onError: (Object _) {}));
+      } else if (kIsWeb) {
         final restored = await client.restore();
         if (restored.role == widget.role.name) startSession(restored);
       }
@@ -129,7 +144,8 @@ class _SessionGateState extends State<SessionGate> {
     });
   }
 
-  Future<void> clearSession({required bool expired}) async {
+  Future<void> clearSession({required bool expired, String? userId}) async {
+    final user = userId ?? session?.userId;
     client.onExpired = null;
     client.token = null;
     expiration?.cancel();
@@ -141,6 +157,8 @@ class _SessionGateState extends State<SessionGate> {
     }
     try {
       await widget.store.write(null);
+      final note = user == null ? null : await widget.onSignOut?.call(UserId(user));
+      if (mounted) setState(() => notice = note);
     } catch (_) {
       if (mounted) {
         setState(() => error = 'Nije moguće obrisati lokalnu prijavu.');
@@ -167,6 +185,7 @@ class _SessionGateState extends State<SessionGate> {
     setState(() {
       submitting = true;
       error = null;
+      notice = null;
     });
     try {
       final login = await client.login(
@@ -174,7 +193,7 @@ class _SessionGateState extends State<SessionGate> {
         password.text,
         widget.role,
       );
-      await widget.store.write(login.token);
+      await widget.store.write(jsonEncode(login.toJson()));
       if (!mounted) return;
       client.token = login.token;
       password.clear();
@@ -247,6 +266,7 @@ class _SessionGateState extends State<SessionGate> {
                         onSubmitted: (_) => signIn(),
                       ),
                       const SizedBox(height: 16),
+                      if (notice != null) Text(notice!),
                       if (error != null)
                         Text(
                           error!,

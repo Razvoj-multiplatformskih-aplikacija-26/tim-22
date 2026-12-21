@@ -89,9 +89,16 @@ class _CatalogScreenState extends State<CatalogScreen> {
             body: LoadView(
               state: state,
               child: SafeArea(
-                child: catalog
-                    ? catalogBody(state, listings)
-                    : savedBody(listings),
+                child: Column(
+                  children: [
+                    const SyncBar(),
+                    Expanded(
+                      child: catalog
+                          ? catalogBody(state, listings)
+                          : savedBody(state, listings),
+                    ),
+                  ],
+                ),
               ),
             ),
           );
@@ -187,7 +194,10 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     save: direction == DismissDirection.startToEnd,
                   ),
                   child: SingleChildScrollView(
-                    child: _CarCard(listing: listings.first),
+                    child: _CarCard(
+                      listing: listings.first,
+                      pending: state.pending.contains(listings.first.id),
+                    ),
                   ),
                 ),
               ),
@@ -216,7 +226,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     );
   }
 
-  Widget savedBody(List<CarListing> listings) {
+  Widget savedBody(ListingsState state, List<CarListing> listings) {
     if (listings.isEmpty) {
       final message = widget.mode == 'favorites'
           ? 'Još nema favorita.'
@@ -241,6 +251,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
         final listing = listings[index];
         return _CarCard(
           listing: listing,
+          pending: state.pending.contains(listing.id),
           removeFavorite: widget.mode == 'favorites'
               ? () async {
                   final confirmed = await confirmRemoval(
@@ -262,9 +273,14 @@ class _CatalogScreenState extends State<CatalogScreen> {
 }
 
 class _CarCard extends StatelessWidget {
-  const _CarCard({required this.listing, this.removeFavorite});
+  const _CarCard({
+    required this.listing,
+    this.removeFavorite,
+    this.pending = false,
+  });
 
   final CarListing listing;
+  final bool pending;
   final VoidCallback? removeFavorite;
 
   @override
@@ -291,6 +307,7 @@ class _CarCard extends StatelessWidget {
                 '${listing.priceEur} € · ${statusLabel(listing.status)}',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
+              if (pending) pendingChip,
               const SizedBox(height: 8),
               Text(specSummary(listing.specs)),
               Wrap(

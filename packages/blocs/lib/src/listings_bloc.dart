@@ -1,26 +1,46 @@
+import 'dart:async';
+
 import 'package:bloc/bloc.dart';
 import 'package:domain/domain.dart';
 import 'listings_event.dart';
 import 'listings_repository.dart';
 import 'listings_state.dart';
+import 'ports.dart';
 
 final class ListingsBloc extends Bloc<ListingsEvent, ListingsState> {
   ListingsBloc({
     required this.repository,
     required this.role,
     required this.userId,
+    this.feed,
   }) : super(ListingsState()) {
     on<ListingsEvent>(
       _handle,
       transformer: (events, mapper) => events.asyncExpand(mapper),
     );
+    _snapshots = feed?.watch().listen((s) => add(SnapshotArrived(s)));
   }
   final ListingsRepository repository;
   final UserRole role;
   final UserId userId;
 
+  final ListingsFeed? feed;
+  StreamSubscription<LocalSnapshot>? _snapshots;
+
+  @override
+  Future<void> close() async {
+    await _snapshots?.cancel();
+    return super.close();
+  }
+
   Future<void> _handle(ListingsEvent event, Emitter<ListingsState> emit) async {
     switch (event) {
+      case LoadRequested() when feed != null:
+        unawaited(feed!.sync());
+      case SnapshotArrived(:final snapshot):
+        emit(state.copyWith(status: LoadStatus.ready, snapshot: snapshot));
+      case RejectionDismissed(:final key):
+        await feed?.dismiss(key);
       case LoadRequested():
         emit(state.copyWith(status: LoadStatus.loading));
         try {
@@ -98,6 +118,7 @@ final class ListingsBloc extends Bloc<ListingsEvent, ListingsState> {
         }
         try {
           await repository.setFavorite(id, saved);
+          if (feed != null) return;
           final favorites = {...state.favorites};
           if (saved) {
             favorites.add(id);
@@ -138,6 +159,7 @@ final class ListingsBloc extends Bloc<ListingsEvent, ListingsState> {
     emit(state.copyWith(saving: true));
     try {
       final saved = await write();
+      if (feed != null) return emit(state.copyWith(saving: false));
       final listings = [...state.listings];
       final index = listings.indexWhere((l) => l.id == saved.id);
       if (index < 0) {
@@ -169,7 +191,8 @@ final class ListingsBloc extends Bloc<ListingsEvent, ListingsState> {
     Emitter<ListingsState> emit,
   ) async {
     final error = failure.domainError;
-    final latest = error == null
+    if (feed != null) unawaited(feed!.sync());
+    final latest = error == null || feed != null
         ? state
         : await _read().onError<RepositoryException>((_, _) => state);
     emit(

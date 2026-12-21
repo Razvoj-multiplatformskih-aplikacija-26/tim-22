@@ -52,7 +52,7 @@ void showOperationError(BuildContext context, ListingsState state) {
   final message = state.domainError != null
       ? errorLabel(state.domainError!)
       : state.repositoryError
-      ? 'Zahtev nije uspeo. Pokušajte ponovo.'
+      ? 'Nema veze sa serverom. Pokušajte ponovo.'
       : null;
   if (message != null && state.status != LoadStatus.failure) {
     ScaffoldMessenger.of(
@@ -81,7 +81,7 @@ class LoadView extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text('Učitavanje nije uspelo.'),
+          const Text('Učitavanje nije uspelo. Nema veze sa serverom.'),
           FilledButton(
             onPressed: () =>
                 context.read<ListingsBloc>().add(const LoadRequested()),
@@ -192,3 +192,90 @@ Future<bool> confirmRemoval(
       ),
     ) ??
     false;
+
+String _time(DateTime time) {
+  final t = time.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${t.day}. ${t.month}. u ${two(t.hour)}:${two(t.minute)}';
+}
+
+String rejectionLabel(RejectedChange change, String title) {
+  final what = switch (change.kind) {
+    ChangeKind.save => 'čuvanje favorita',
+    ChangeKind.remove => 'uklanjanje favorita',
+    ChangeKind.cancel => 'otkazivanje rezervacije',
+  };
+  final why = switch ((change.kind, change.reason)) {
+    (ChangeKind.cancel, InvalidTransition()) =>
+      'osoblje je u međuvremenu evidentiralo prodaju.',
+    (ChangeKind.cancel, ForbiddenAction()) =>
+      'rezervacija više nije vaša.',
+    (_, final DomainError reason) => errorLabel(reason),
+    (_, null) => 'zahtev nije prihvaćen.',
+  };
+  return 'Server je odbio $what za $title: $why';
+}
+
+class SyncBar extends StatelessWidget {
+  const SyncBar({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final bloc = context.read<ListingsBloc>();
+    if (bloc.feed == null) return const SizedBox.shrink();
+    return BlocBuilder<ListingsBloc, ListingsState>(
+      builder: (context, state) {
+        final colors = Theme.of(context).colorScheme;
+        final refreshed = state.refreshedAt == null
+            ? 'podaci još nisu osveženi'
+            : 'osveženo ${_time(state.refreshedAt!)}';
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ColoredBox(
+              color: state.online == false
+                  ? colors.errorContainer
+                  : colors.surfaceContainerHighest,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: Row(
+                  children: [
+                    Icon(state.online == false ? Icons.cloud_off : Icons.cloud_done, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(switch (state.online) {
+                        false => 'Nema veze sa serverom · prikazani su poslednji podaci, $refreshed',
+                        true => 'Na vezi · $refreshed',
+                        null => 'Provera veze… · $refreshed',
+                      }),
+                    ),
+                    if (state.pending.isNotEmpty)
+                      Text('Čeka slanje: ${state.pending.length}'),
+                  ],
+                ),
+              ),
+            ),
+            for (final change in state.rejected)
+              MaterialBanner(
+                content: Text(rejectionLabel(
+                  change,
+                  findListing(state.listings, change.listingId)?.title ?? 'oglas',
+                )),
+                actions: [
+                  TextButton(
+                    onPressed: () => bloc.add(RejectionDismissed(change.key)),
+                    child: const Text('Razumem'),
+                  ),
+                ],
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+const pendingChip = Chip(
+  avatar: Icon(Icons.schedule, size: 18),
+  label: Text('Čeka slanje'),
+);

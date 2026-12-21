@@ -21,19 +21,25 @@ class AutoMatchClient implements ListingsRepository {
 
   void close() => _http.close();
 
-  Future<Json> _request(String method, String path, [Json? body]) async {
-    final request = http.Request(method, baseUrl.resolve(path));
+  Future<Json> request(
+    String method,
+    String path, [
+    Json? body,
+    String? key,
+  ]) async {
+    final message = http.Request(method, baseUrl.resolve(path));
     final expired = onExpired;
-    request.headers['x-automatch'] = '1';
-    if (token != null) request.headers['authorization'] = 'Bearer $token';
+    message.headers['x-automatch'] = '1';
+    if (token != null) message.headers['authorization'] = 'Bearer $token';
+    if (key != null) message.headers[idempotencyHeader] = key;
     if (body != null) {
-      request.headers['content-type'] = 'application/json';
-      request.body = jsonEncode(body);
+      message.headers['content-type'] = 'application/json';
+      message.body = jsonEncode(body);
     }
 
     try {
       final response = await _http
-          .send(request)
+          .send(message)
           .then(http.Response.fromStream)
           .timeout(const Duration(seconds: 10));
       final data = jsonDecode(utf8.decode(response.bodyBytes)) as Json;
@@ -60,7 +66,7 @@ class AutoMatchClient implements ListingsRepository {
     String password,
     UserRole role,
   ) async => SessionData.fromJson(
-    await _request(
+    await request(
       'POST',
       Routes.login,
       LoginRequest(email, password, role.name, browser: browser).toJson(),
@@ -68,10 +74,10 @@ class AutoMatchClient implements ListingsRepository {
   );
 
   Future<SessionData> restore() async =>
-      SessionData.fromJson(await _request('GET', Routes.session));
+      SessionData.fromJson(await request('GET', Routes.session));
 
   Future<void> logout() async {
-    await _request('DELETE', Routes.session);
+    await request('DELETE', Routes.session);
   }
 
   Future<T> _repositoryCall<T>(Future<T> Function() call) async {
@@ -92,7 +98,7 @@ class AutoMatchClient implements ListingsRepository {
     int? offset = 0;
     while (offset != null) {
       final page = ListingPage.fromJson(
-        await _request('GET', '${Routes.listings}?offset=$offset'),
+        await request('GET', '${Routes.listings}?offset=$offset'),
       );
       cars.addAll(page.items.map(listingFromData));
       if (page.nextOffset != null && page.nextOffset! <= offset) {
@@ -106,7 +112,7 @@ class AutoMatchClient implements ListingsRepository {
   Future<CarListing> _write(String method, String path, Json input) =>
       _repositoryCall(
         () async => listingFromData(
-          ListingData.fromJson(await _request(method, path, input)),
+          ListingData.fromJson(await request(method, path, input)),
         ),
       );
 
@@ -145,7 +151,7 @@ class AutoMatchClient implements ListingsRepository {
   @override
   Future<Set<ListingId>> getFavorites() => _repositoryCall(() async {
     final result = FavoriteData.fromJson(
-      await _request('GET', Routes.favorites),
+      await request('GET', Routes.favorites),
     );
     return result.ids.map((id) => ListingId(id)).toSet();
   });
@@ -153,7 +159,7 @@ class AutoMatchClient implements ListingsRepository {
   @override
   Future<void> setFavorite(ListingId id, bool saved) =>
       _repositoryCall(() async {
-        await _request(
+        await request(
           'PUT',
           Routes.favorite(id.value),
           FavoriteChange(saved).toJson(),
@@ -162,7 +168,7 @@ class AutoMatchClient implements ListingsRepository {
 
   Future<void> contact(ListingId id, String message) =>
       _repositoryCall(() async {
-        await _request(
+        await request(
           'POST',
           Routes.contact(id.value),
           ContactRequest(message).toJson(),
