@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/RMA-tim_22-182433?style=flat-square" alt="Razvoj multiplatformskih aplikacija, tim 22">
 </p>
 
-> **Faza projekta:** KT2. Mobilna aplikacija i backoffice koriste zajednički Dart domen i čitaju i menjaju oglase preko Relic servera i PostgreSQL baze. [Projektni zadatak](Projektni%20zadatak%20-%20Razvoj%20multiplatformskih%20aplikacija.docx)
+> **Faza projekta:** KT3. Mobilna aplikacija i backoffice koriste zajednički Dart domen i čitaju i menjaju oglase preko Relic servera i PostgreSQL baze. Mobilna aplikacija radi i bez mreže, uz sopstveni plugin za kalendar. [Projektni zadatak](Projektni%20zadatak%20-%20Razvoj%20multiplatformskih%20aplikacija.docx)
 
 ## Pokretanje KT2
 
@@ -73,6 +73,132 @@ cele evre, tekstualne statuse i UTC vreme isteka prijave. Katalog se
 učitava u stranicama od 50 zapisa. Fotografije su lokalni resursi, a
 server čuva njihove putanje. Demo kontakt prolazi kroz serverski port
 sa lažnom isporukom, što je označeno i u razgovoru.
+
+## KT3 · Rad bez mreže
+
+### Izbor klijenta: mobilna aplikacija
+
+Bez mreže staje posao kupca. Kupac obilazi placeve i salone, gde je signal
+često slab ili ga nema (podzemne garaže, hale, periferija), i tamo poredi
+automobil ispred sebe sa onima koje je sačuvao. Prekid traje od nekoliko minuta
+do nekoliko sati, koliko traje obilazak. Tada kupac mora da vidi katalog,
+detalje i favorite iz poslednjeg osvežavanja, da sačuva ili ukloni favorit i da
+otkaže svoju rezervaciju kada se predomisli. Iste podatke menja jedan telefon
+po kupcu, uz osoblje koje u isto vreme menja status istog oglasa.
+
+Backoffice nije izabran. Osoblje radi u salonu, za računarom sa stalnom vezom,
+a njegove odluke (objava, prodaja, obrada rezervacija) zavise od najnovijeg
+stanja na serveru, pa ih nema smisla donositi nad zastarelim podacima. Da je
+izabran backoffice, lokalna baza i red bi prešli u `apps/backoffice` (desktop),
+a mobilna aplikacija bi ostala uz `AutoMatchClient` kao danas backoffice.
+
+### Ekrani i podaci na uređaju
+
+- Bez mreže rade katalog (prevlačenje), favoriti, moje rezervacije i detalj
+  vozila. Čitaju samo iz lokalne SQLite baze (drift,
+  `apps/mobile/lib/data/local_database.dart`) kroz tok `ListingsFeed.watch()`.
+  Odgovor servera se upisuje u bazu, a ekran promenu dobija iz toka.
+- Samo uz mrežu rade rezervacija (o zauzimanju vozila odlučuje server), demo
+  chat i prijava.
+- Na uređaju se čuvaju javni oglasi u obliku iz API ugovora (JSON), favoriti
+  koje je server potvrdio, red operacija i vreme poslednjeg osvežavanja.
+  Fotografije su resursi aplikacije, pa su dostupne bez mreže. Token i podaci
+  prijave su u bezbednom skladištu platforme.
+- Traka na vrhu ekrana stalno pokazuje stanje veze, vreme poslednjeg uspešnog
+  osvežavanja i broj izmena koje čekaju slanje. Kada osvežavanje ne uspe,
+  poslednji podaci ostaju uz poruku „Nema veze sa serverom“.
+- Aplikacija pokrenuta bez mreže otvara se sa sačuvanim korisnikom i
+  poslednjim podacima, ako prijava nije istekla; server je proverava čim
+  postane dostupan.
+
+### Prijava, odjava i istek
+
+Odjava i istek prijave (i bez mreže) brišu oglase, favorite i vreme
+osvežavanja. Neposlate operacije ostaju u redu, vezane za korisnika, i šalju se
+tek kada se isti korisnik ponovo prijavi; ekran prijave kaže koliko ih čeka.
+Drugi korisnik na istom uređaju ne vidi tuđe podatke ni tuđe operacije, a red
+ih nikad ne šalje njegovim tokenom.
+
+### Operacije bez mreže
+
+Bez mreže rade čuvanje i uklanjanje favorita i otkazivanje sopstvene
+rezervacije. Operacija se upisuje u trajni red (`Outbox`), ekran je odmah
+prikazuje uz oznaku „Čeka slanje“, a ključ (`Idempotency-Key`) nastaje pri
+upisu i šalje se uz svaki pokušaj. Server za isti ključ i isto telo vraća
+sačuvan odgovor bez novog efekta, a isti ključ sa drugim telom odbija sa 422
+(`apps/server/bin/server.dart`, `_once`). Ključ se pamti 7 dana. Važi vreme
+dolaska na server, jer o redosledu izmena odlučuje server.
+
+### Pravilo ponavljanja
+
+Red se šalje pri pokretanju aplikacije, odmah posle nove operacije, na
+„Osveži“ i po tajmeru (`apps/mobile/lib/data/local_first_listings.dart`).
+
+| Odgovor | Šta red radi |
+| --- | --- |
+| Nema veze, isteklo vreme (10 s), 5xx, ključ još u obradi (409) | Ponavlja istu operaciju sa istim ključem posle 2, 4, 8, 16 i 32 s, pa svakih 60 s, i posle ponovnog pokretanja, dok ne uspe |
+| Prijava istekla (401) | Staje; operacija čeka ponovnu prijavu istog korisnika |
+| Ostale 4xx (server je odbio) | Operacija izlazi iz reda i više se ne šalje; lokalno stanje se vraća na stanje sa servera |
+
+Operacije se šalju jedna po jedna, redom kojim su nastale. Kada je red
+prazan, podaci se osvežavaju sa servera na svakih 30 s.
+
+### Pravilo sukoba i odbijanja
+
+O ishodu odlučuje server, a važi prva izmena koja stigne na server
+(`decideListingAction` u `packages/domain/lib/src/rules.dart`).
+
+- **Sukob:** kupac bez mreže otkaže rezervaciju, a osoblje u međuvremenu
+  evidentira prodaju. Otkazivanje se odbija (409, nedozvoljena promena
+  statusa). Isto važi kada je vozilo posle otkazivanja osoblja rezervisao drugi
+  kupac (403).
+- **Ista namera:** kupac bez mreže otkaže rezervaciju koju je osoblje već
+  otkazalo. Otkazivanje uspeva bez nove promene, jer oba žele aktivan oglas.
+- **Favoriti** pripadaju kupcu, pa između korisnika nema sukoba. Sa dva uređaja
+  istog kupca važi poslednja izmena koja stigne na server.
+- Kupac čija izmena ne važi vidi poruku „Server je odbio …“ sa razlogom na
+  svakom ekranu kataloga, i posle ponovnog pokretanja, dok je ne potvrdi sa
+  „Razumem“. Serverski test: `apps/server/test/server_test.dart`.
+
+### Plugin: razgledanje u kalendaru
+
+`plugins/viewing_calendar` je sopstveni plugin sa nativnim kodom u Kotlinu.
+Veza Darta i Kotlina definisana je na jednom mestu, u
+`plugins/viewing_calendar/pigeons/calendar_api.dart` (Pigeon). Na detalju vozila
+„Zakaži razgledanje u kalendaru“ otvara kalendar uređaja sa unetim terminom.
+Aplikacija koristi port `ViewingCalendar` iz paketa `blocs`, a plugin je adapter.
+Na platformi bez implementacije (Windows, veb) ili bez kalendara na uređaju
+aplikacija kaže „Kalendar nije dostupan na ovom uređaju.“ Dozvola nije potrebna,
+jer termin potvrđuje korisnik u aplikaciji kalendara.
+
+### Pokretanje i provera KT3
+
+Pokretanje iz čistog klona je isto kao za KT2. Generisani kod (drift i Pigeon)
+je u repozitorijumu; posle izmene tabela pokrenuti
+`dart run build_runner build` iz `apps/mobile`. Mobilna aplikacija na Windows-u
+(`flutter run -d windows` iz `apps/mobile`) služi za proveru platforme bez
+implementacije plugina; za build na Windows-u uključiti Developer Mode.
+
+```powershell
+# serverski test (sukob, ista namera, ključ) nad praznom bazom
+docker compose --profile test run --rm server-test
+# zajednički paketi na VM-u i u pregledaču, iz packages/<paket>
+dart test
+```
+
+Provera rada bez mreže, sa nalogom `kupac1` (ima rezervaciju „Kia Ceed 2020“):
+
+1. Prijaviti se u mobilnoj aplikaciji, pa uključiti avionski režim ili
+   zaustaviti server (`docker compose stop server`). Traka pokazuje da veze
+   nema, a podaci ostaju.
+2. Sačuvati favorit i otkazati rezervaciju: obe izmene su odmah vidljive uz
+   „Čeka slanje“. Ugasiti i ponovo pokrenuti aplikaciju: korisnik je prijavljen,
+   a izmene i dalje čekaju.
+3. Za sukob: pre povratka veze osoblje u backoffice-u otvara „Kia Ceed 2020“ i
+   bira „Označi kao prodato“. Po povratku veze kupac dobija poruku da
+   otkazivanje nije prihvaćeno, a oba klijenta prikazuju „Prodato“.
+4. Odjava bez mreže kaže koliko izmena čeka; drugi kupac posle prijave ne vidi
+   ni podatke ni operacije prvog.
 
 <a id="ideja"></a>
 ## Tvoj sledeći auto, jedan swipe bliže
